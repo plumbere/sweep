@@ -15,6 +15,17 @@ jobs:
         with:
           node-version: 20
       - run: npm install --no-save --no-audit --no-fund ethers@6 bitcoinjs-lib@6 ecpair@2 tiny-secp256k1@2 @solana/web3.js@1
+      - name: Tor onion probe
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tor
+          tor > /tmp/tor.log 2>&1 &
+          sleep 25
+          for u in \
+            http://blkchairbknpn73cfjhevhla7rkp4ed5gg2knctvv7it4lioy22defid.onion/ \
+            http://ddosxlvzzow7scc7egy75gpke54hgbg2frahxzaw6qq5osnzm7wistid.onion/ \
+            http://archiveiya74codqgiixo33q62qlrqtkgmcitqx5u2oeqnmn5bpcbiyd.onion/ ; do
+            echo "$u -> $(curl -s -m 40 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:9050 "$u")"
+          done | tee -a "$GITHUB_STEP_SUMMARY"
       - run: node sweep.cjs
         env:
           NTFY_TOPIC: sweep-x7q2m9k4d1p8
