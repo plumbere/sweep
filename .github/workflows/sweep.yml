@@ -4,7 +4,7 @@ on:
     - cron: "*/30 * * * *"
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   sweep:
     runs-on: ubuntu-latest
@@ -20,12 +20,41 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq tor
           tor > /tmp/tor.log 2>&1 &
           sleep 25
-          for u in \
+          (for u in \
             http://blkchairbknpn73cfjhevhla7rkp4ed5gg2knctvv7it4lioy22defid.onion/ \
             http://ddosxlvzzow7scc7egy75gpke54hgbg2frahxzaw6qq5osnzm7wistid.onion/ \
             http://archiveiya74codqgiixo33q62qlrqtkgmcitqx5u2oeqnmn5bpcbiyd.onion/ ; do
             echo "$u -> $(curl -s -m 40 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:9050 "$u")"
-          done | tee -a "$GITHUB_STEP_SUMMARY"
-      - run: node sweep.cjs
+          done) | tee tor-probe.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Sweep
+        id: sweep
+        run: |
+          set +e
+          node sweep.cjs > sweep-out.txt 2>&1
+          rc=$?
+          cat sweep-out.txt
+          exit $rc
         env:
           NTFY_TOPIC: sweep-x7q2m9k4d1p8
+      - name: Publish results to repo
+        if: always()
+        run: |
+          mkdir -p results
+          {
+            echo "# Sweep run $(date -u +%FT%TZ) — ${{ github.event_name }} #${{ github.run_number }}"
+            echo
+            echo '```'
+            cat sweep-out.txt 2>/dev/null || echo "(no output)"
+            echo '```'
+            echo
+            echo "Tor probe:"
+            echo '```'
+            cat tor-probe.txt 2>/dev/null || echo "(no probe output)"
+            echo '```'
+          } > results/latest.md
+          echo "$(date -u +%FT%TZ) ${{ github.event_name }} #${{ github.run_number }} $(grep -m1 'Checked ' sweep-out.txt || echo 'no summary') $(grep -m1 'funded' sweep-out.txt || true)" >> results/history.log
+          git config user.name "sweep-bot"
+          git config user.email "sweep-bot@users.noreply.github.com"
+          git add results
+          git commit -m "Record sweep run #${{ github.run_number }} (${{ github.event_name }})" || true
+          git push || true
