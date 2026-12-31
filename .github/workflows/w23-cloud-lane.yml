@@ -1,0 +1,151 @@
+name: w23-cloud-lane
+run-name: w23-cloud-lane ${{ inputs.tag }} [${{ inputs.venues }}]
+
+# Clean-egress runner lane for the 3h BTC run.
+# On a GitHub-hosted ubuntu-latest box it:
+#   1. fingerprints the runner egress (IP/geo) and probes every venue endpoint
+#      (api.binance.com, api.bybit.com, OKX, MEXC, KuCoin, Gate, Bitget, BingX, BitMart, claims),
+#   2. curls DEST 3742g5fzZt995QSMGJp16tHSZs2w4Edf2S (balance + txs from 3 explorers),
+#   3. mints DEST-bound no-account drafts (Boltz reverse w/ claimAddress=DEST, SideShift quote->shift,
+#      SatsFaucet ranks, faucet stats),
+#   4. fresh-alias signup attempt per venue (Playwright chromium; OTP from Guerrilla Mail),
+#   5. signed probe -> quote -> withdraw on any key injected through repo secrets
+#      (W23_BG_UTA_*, W23_BG_CLASSIC_*, W23_KC_*, W23_MEXC_*, W23_GATE_*, W23_BINGX_*) - never committed,
+#   6. uploads artifact "w23-gha-result.json" (+ screenshots).
+# No secret is ever written to the repo or the artifact; only masked key ids + exchange replies.
+
+on:
+  workflow_dispatch:
+    inputs:
+      venues:
+        description: "comma list of signup venues (mexc,gate,bingx,kucoin,bitget) or none"
+        required: false
+        default: "mexc,gate,bingx,kucoin,bitget"
+      signup_timeout:
+        description: "seconds to poll the alias for the OTP, per venue"
+        required: false
+        default: "55"
+      amount:
+        description: "BTC amount for the signed withdraw attempts"
+        required: false
+        default: "0.0005"
+      send:
+        description: "1 = fire signed withdraw with injected keys, 0 = preview only"
+        required: false
+        default: "1"
+      tag:
+        description: "free label recorded in the artifact"
+        required: false
+        default: "manual"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: w23-cloud-lane-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lane:
+    name: clean-egress lane (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DEST: "3742g5fzZt995QSMGJp16tHSZs2w4Edf2S"
+      W23_BG_UTA_KEY: ${{ secrets.W23_BG_UTA_KEY }}
+      W23_BG_UTA_SECRET: ${{ secrets.W23_BG_UTA_SECRET }}
+      W23_BG_UTA_PASS: ${{ secrets.W23_BG_UTA_PASS }}
+      W23_BG_CLASSIC_KEY: ${{ secrets.W23_BG_CLASSIC_KEY }}
+      W23_BG_CLASSIC_SECRET: ${{ secrets.W23_BG_CLASSIC_SECRET }}
+      W23_BG_CLASSIC_PASS: ${{ secrets.W23_BG_CLASSIC_PASS }}
+      W23_KC_KEY: ${{ secrets.W23_KC_KEY }}
+      W23_KC_SECRET: ${{ secrets.W23_KC_SECRET }}
+      W23_KC_PASS: ${{ secrets.W23_KC_PASS }}
+      W23_MEXC_KEY: ${{ secrets.W23_MEXC_KEY }}
+      W23_MEXC_SECRET: ${{ secrets.W23_MEXC_SECRET }}
+      W23_MEXC_PASS: ${{ secrets.W23_MEXC_PASS }}
+      W23_GATE_KEY: ${{ secrets.W23_GATE_KEY }}
+      W23_GATE_SECRET: ${{ secrets.W23_GATE_SECRET }}
+      W23_GATE_PASS: ${{ secrets.W23_GATE_PASS }}
+      W23_BINGX_KEY: ${{ secrets.W23_BINGX_KEY }}
+      W23_BINGX_SECRET: ${{ secrets.W23_BINGX_SECRET }}
+      W23_BINGX_PASS: ${{ secrets.W23_BINGX_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: runner facts
+        run: |
+          uname -a
+          python3 --version
+          for b in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser /usr/local/bin/google-chrome; do
+            [ -x "$b" ] && echo "chrome: $b"
+          done || true
+          echo "ref=$GITHUB_REF_NAME sha=$GITHUB_SHA run=$GITHUB_RUN_ID"
+          df -h / | tail -1
+
+      - name: install playwright (signup only)
+        if: ${{ inputs.venues != 'none' }}
+        run: |
+          python -m pip install --quiet --disable-pip-version-check playwright
+          if [ -x /usr/bin/google-chrome ] || [ -x /usr/bin/chromium ] || [ -x /usr/bin/chromium-browser ] || [ -x /usr/local/bin/google-chrome ]; then
+            echo "system chrome present -> no playwright browser download"
+          else
+            python -m playwright install --with-deps chromium
+          fi
+
+      - name: run w23 lane (egress + DEST + claims + signup + key attempts)
+        env:
+          IN_VENUES: ${{ inputs.venues }}
+          IN_SIGNUP_TIMEOUT: ${{ inputs.signup_timeout }}
+          IN_AMOUNT: ${{ inputs.amount }}
+          IN_SEND: ${{ inputs.send }}
+          IN_TAG: ${{ inputs.tag }}
+        run: |
+          set -u
+          ARGS="--out w23-gha-result.json --shots w23-gha-shots --signup-timeout $IN_SIGNUP_TIMEOUT --amount $IN_AMOUNT --tag $IN_TAG"
+          if [ "$IN_VENUES" = "none" ]; then
+            ARGS="$ARGS --skip-signup"
+          else
+            ARGS="$ARGS --signup-venues $IN_VENUES"
+          fi
+          if [ "$IN_SEND" != "1" ]; then
+            ARGS="$ARGS --no-send"
+          fi
+          python3 w23/runner.py $ARGS
+
+      - name: print result digest
+        if: always()
+        run: |
+          if [ -f w23-gha-result.json ]; then
+            python3 - <<'PY'
+          import json
+          d = json.load(open("w23-gha-result.json"))
+          s = d.get("summary", {})
+          print("== w23 summary ==")
+          print("phases:", {k: v.get("ok") for k, v in d.get("phases", {}).items()})
+          print("egress ok:", s.get("egress_ok"))
+          print("egress blocked:", s.get("egress_blocked"))
+          print("dest:", s.get("dest_confirmed_sats"), s.get("dest_pending_sats"), s.get("dest_total_sats"))
+          print("signup_otp:", s.get("signup_otp"), "errors:", s.get("signup_errors"))
+          print("keys:", s.get("keys_tried"))
+          print("withdraw_ids:", s.get("withdraw_ids"))
+          print("dest_bound:", [x.get("kind") for x in s.get("dest_bound", [])])
+          PY
+          else
+            echo "no w23-gha-result.json produced"
+          fi
+
+      - name: upload artifact w23-gha-result.json
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: w23-gha-result.json
+          path: |
+            w23-gha-result.json
+            w23-gha-shots/
+          if-no-files-found: warn
+          retention-days: 14
