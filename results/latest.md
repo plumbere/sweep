@@ -1,10 +1,10 @@
-# Sweep run 2027-01-01T05:37:23Z — schedule #28
+# Sweep run 2027-01-01T14:35:50Z — schedule #29
 
 ```
-# Sweep run 2027-01-01T05:37:22.882Z
+# Sweep run 2027-01-01T14:35:50.103Z
 Checked 614 addresses — BTC 263, LTC 262, ETH 88, SOL 1
 
-- ETH `0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf` (int:1) bal=4 -> {"skipped":"balance 4 <= gas 1809189375000"}
+- ETH `0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf` (int:1) bal=4 -> {"skipped":"balance 4 <= gas 3062954223000"}
 
 ```
 
