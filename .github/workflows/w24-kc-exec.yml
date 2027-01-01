@@ -1,0 +1,70 @@
+name: w24-kc-exec
+run-name: w24-kc-exec ${{ github.event_name }} ${{ github.run_number }}
+
+# w2 Clean-Runner Executors, track C: run w24/exec/kc_exec.py on the GitHub-hosted runner
+# (US egress -> all KuCoin calls go through the non-US proxy pool prefiltered at start).
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - w23-cloud-lane
+    paths:
+      - 'w24/exec/**'
+      - '.github/workflows/w24-kc-exec.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  kc-exec:
+    name: kc_exec (ubuntu-latest, proxy pool)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: runner egress facts
+        run: |
+          python3 - <<'PY'
+          import urllib.request
+          for u in ("https://api.ipify.org?format=json", "https://api.kucoin.com/api/v1/timestamp", "https://mempool.emzy.de/api/v1/fees/recommended"):
+              try:
+                  print(u, urllib.request.urlopen(u, timeout=15).read()[:200])
+              except Exception as e:
+                  print(u, "ERR", e)
+          PY
+
+      - name: run kc_exec (prefilter proxy pool, continue where the value sits)
+        run: |
+          python3 w24/exec/kc_exec.py --track gha-push --prefilter --max-proxies 30 --out w24-kc-exec.json
+
+      - name: digest
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          try:
+              d = json.load(open("w24-kc-exec.json"))
+          except Exception as e:
+              print("no w24-kc-exec.json:", e)
+              raise SystemExit(0)
+          print("track", d.get("track"), "steps", len(d.get("steps", [])), "calls", len(d.get("calls", [])))
+          print("prefilter", d.get("prefilter"))
+          for s in d.get("steps", []):
+              print("-", s.get("step"), s.get("who", ""), s.get("http"), s.get("code"), str(s.get("msg"))[:90])
+          print("withdraw_accepted", len(d.get("withdraw_accepted") or []), "withdrawal_id", d.get("withdrawal_id"), "txid", d.get("txid"))
+          print("dest", json.dumps(d.get("dest_read"))[:400])
+          PY
+
+      - name: upload artifact w24-kc-exec.json
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: w24-kc-exec
+          path: w24-kc-exec.json
+          if-no-files-found: warn
+          retention-days: 14
